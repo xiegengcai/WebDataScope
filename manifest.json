@@ -38,12 +38,19 @@
                 "src/vendor/js/chart.js",
                 "src/content/shared/utils.js",
                 "src/content/shared/uiCard.js",
-                "src/content/platform/data/dataAna.js",
                 "src/content/platform/common/noMoreDifficulties.js",
                 "src/content/shared/requestMonitorUI.js"
             ],
             "css": [
                 "src/content/platform/styles/idcard.css"
+            ]
+        },
+        {
+            "matches": [
+                "https://platform.worldquantbrain.com/data/*"
+            ],
+            "js": [
+                "src/content/platform/data/dataAna.js"
             ]
         },
         {
@@ -167,7 +174,6 @@
         "sidePanel",
         "activeTab",
         "alarms",
-        "notifications",
         "webRequest",
         "unlimitedStorage",
         "declarativeNetRequest",
