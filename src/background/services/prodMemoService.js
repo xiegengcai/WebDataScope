@@ -67,11 +67,39 @@ function normalizeAlphaId(value) {
     return String(value || '').trim();
 }
 
-function normalizeCorrelationType(value) {
+export function normalizeCorrelationType(value) {
     const text = String(value || 'prod').trim().toLowerCase();
     if (text.includes('self')) return 'self';
     if (text.includes('pool') || text.includes('parent') || text.includes('ppa')) return 'pool';
     return 'prod';
+}
+
+export function buildAlphaCorrelationAttributes(corrType, value) {
+    const numericValue = finiteNumber(value);
+    if (numericValue === null) return null;
+
+    const normalizedType = normalizeCorrelationType(corrType);
+    let namePrefix = 'PC';
+    if (normalizedType === 'self') namePrefix = 'SC';
+    else if (normalizedType === 'pool') namePrefix = 'PPC';
+
+    let color = 'GREEN';
+    if (normalizedType === 'pool') {
+        color = numericValue > 0.5 ? 'RED' : 'GREEN';
+    } else if (numericValue < 0.5) {
+        color = 'GREEN';
+    } else if (numericValue < 0.6) {
+        color = 'BLUE';
+    } else if (numericValue < 0.7) {
+        color = 'YELLOW';
+    } else {
+        color = 'RED';
+    }
+
+    return {
+        name: `${namePrefix}${numericValue.toFixed(4)}`,
+        color,
+    };
 }
 
 function finiteNumber(value) {
@@ -277,6 +305,28 @@ async function savePlatformRecord(alphaId, corrType, stat, options = {}) {
     await putRecord(PROD_MEMO_STORES.platformCorrs, record);
     if (options.bump !== false) await bumpRevision('platform-corr');
     return record;
+}
+
+async function patchAlphaCorrelationAttributes(alphaId, corrType, value) {
+    const normalizedId = normalizeAlphaId(alphaId);
+    const attributes = buildAlphaCorrelationAttributes(corrType, value);
+    if (!normalizedId || !attributes) return null;
+
+    const response = await fetch(`https://api.worldquantbrain.com/alphas/${encodeURIComponent(normalizedId)}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(attributes),
+    });
+    if (!response.ok) {
+        const responseText = await response.text().catch(() => '');
+        throw new Error(`更新 Alpha 属性失败：HTTP ${response.status}${responseText ? ` - ${responseText}` : ''}`);
+    }
+    return attributes;
 }
 
 async function ensureLegacyMigration() {
@@ -559,7 +609,11 @@ export async function savePlatformCorrelation(alphaId, corrType, data) {
     await ensureLegacyMigration();
     const stat = normalizePlatformStat({ result: data, timestamp: Date.now() });
     if (!stat) throw new Error('平台 Corr 响应中没有有效的最大值。');
-    return savePlatformRecord(alphaId, corrType, stat);
+    const record = await savePlatformRecord(alphaId, corrType, stat);
+    patchAlphaCorrelationAttributes(alphaId, corrType, stat.max).catch((error) => {
+        console.warn('[WQP ProdMemo] Failed to patch alpha correlation attributes:', error);
+    });
+    return record;
 }
 
 export async function calculateLocalCorrs(alphaId) {

@@ -15,6 +15,7 @@ import {
     trimPnlToRecentYears,
 } from '../src/background/services/prodMemoCalculator.js';
 import {
+    buildAlphaCorrelationAttributes,
     buildCalculationContext,
     extractPlatformCorrelationStats,
     resolvePreferredCorrelation,
@@ -39,6 +40,17 @@ function alpha(id, options = {}) {
         is: {},
     };
 }
+
+test('Alpha correlation names and colors follow correlation type rules', () => {
+    assert.deepEqual(buildAlphaCorrelationAttributes('self', 0.8259), { name: 'SC0.8259', color: 'RED' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('prod', 0.8259), { name: 'PC0.8259', color: 'RED' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('pool', 0.8259), { name: 'PPC0.8259', color: 'RED' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('pool', 0.5), { name: 'PPC0.5000', color: 'GREEN' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('prod', 0.4999), { name: 'PC0.4999', color: 'GREEN' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('prod', 0.5), { name: 'PC0.5000', color: 'BLUE' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('prod', 0.6), { name: 'PC0.6000', color: 'YELLOW' });
+    assert.deepEqual(buildAlphaCorrelationAttributes('prod', 0.7), { name: 'PC0.7000', color: 'RED' });
+});
 
 function pnl(alphaId, values) {
     return {

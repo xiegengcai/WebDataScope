@@ -23,10 +23,16 @@
     let calculationAlphaId = '';
     let calculationStatusMessage = '';
     let calculationStatusMode = '';
+    let extensionContextInvalidated = false;
     const currentDataRequests = new Map();
 
     function log(...args) {
         console.log('[WQP ProdMemo]', ...args);
+    }
+
+    function isExtensionContextInvalidatedError(error) {
+        const message = String(error?.message || error || '');
+        return /Extension context invalidated|Receiving end does not exist|message port closed/i.test(message);
     }
 
     function dbAction(action, payload = {}, options = {}) {
@@ -39,17 +45,30 @@
                 clearTimeout(timeoutId);
                 callback(value);
             }
+            if (extensionContextInvalidated) {
+                finish(reject, new Error('Extension context invalidated'));
+                return;
+            }
             if (options.timeoutMs) {
                 timeoutId = setTimeout(() => finish(reject, new Error('读取本地关联性数据超时，请稍后重试。')), options.timeoutMs);
             }
             try {
+                if (!chrome.runtime?.id) {
+                    extensionContextInvalidated = true;
+                    finish(reject, new Error('Extension context invalidated'));
+                    return;
+                }
                 chrome.runtime.sendMessage({ type: 'WQP_PRODMEMO_DB', action, payload }, (response) => {
                     const runtimeError = chrome.runtime.lastError;
-                    if (runtimeError) finish(reject, runtimeError);
+                    if (runtimeError) {
+                        if (isExtensionContextInvalidatedError(runtimeError)) extensionContextInvalidated = true;
+                        finish(reject, runtimeError);
+                    }
                     else if (!response?.ok) finish(reject, new Error(response?.error || 'ProdMemo 后台请求失败。'));
                     else finish(resolve, response.data);
                 });
             } catch (error) {
+                if (isExtensionContextInvalidatedError(error)) extensionContextInvalidated = true;
                 finish(reject, error);
             }
         });

@@ -291,3 +291,59 @@ test('incremental probe fetches only the missing Alpha and then its missing PnL'
         ['GET_SYNC_STATE', 'SAVE_ALPHA_BATCH', 'SAVE_PNL'].includes(item.action)
     )).every((item) => item.payload.accountWqId === 'test-owner'));
 });
+
+test('MAIN world captures platform correlation responses from XMLHttpRequest', async () => {
+    const source = await readFile(MAIN_SCRIPT_URL, 'utf8');
+    const postedMessages = [];
+
+    class FakeXMLHttpRequest {
+        constructor() {
+            this.status = 200;
+            this.response = { result: { maximum: 0.8259 } };
+            this.responseText = JSON.stringify(this.response);
+            this.responseType = 'json';
+            this.listeners = {};
+        }
+        open(method, url) {
+            this.__wqpCorrelationRequestUrl = String(url);
+        }
+        send() {
+            this.listeners.load?.forEach((listener) => listener());
+        }
+        addEventListener(type, listener) {
+            this.listeners[type] ||= [];
+            this.listeners[type].push(listener);
+        }
+    }
+
+    const fakeWindow = {
+        fetch: async () => ({ ok: true, status: 200, url: '', json: async () => ({}) }),
+        location: { href: 'https://platform.worldquantbrain.com/alphas/unsubmitted' },
+        addEventListener() {},
+        postMessage(message) {
+            postedMessages.push(message);
+        },
+    };
+
+    vm.runInContext(source, vm.createContext({
+        window: fakeWindow,
+        XMLHttpRequest: FakeXMLHttpRequest,
+        URL,
+        URLSearchParams,
+        AbortController,
+        DOMException,
+        console,
+        queueMicrotask,
+        setTimeout() { return Symbol('timer'); },
+        clearTimeout() {},
+    }), { filename: 'prodmemoMain.js' });
+
+    const request = new FakeXMLHttpRequest();
+    request.open('GET', 'https://api.worldquantbrain.com/alphas/alpha-list-1/correlations/prod');
+    request.send();
+
+    assert.equal(postedMessages.length, 1);
+    assert.equal(postedMessages[0].type, 'WQP_PRODMEMO_PLATFORM_CORR');
+    assert.equal(postedMessages[0].alphaId, 'alpha-list-1');
+    assert.equal(postedMessages[0].corrType, 'prod');
+});

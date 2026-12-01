@@ -772,20 +772,32 @@
         }
     });
 
+    function capturePlatformCorrelation(requestUrl, data) {
+        let absoluteUrl = String(requestUrl || '');
+        try {
+            absoluteUrl = new URL(absoluteUrl, window.location?.href || 'https://platform.worldquantbrain.com/').href;
+        } catch (_) {}
+
+        const corrMatch = absoluteUrl.match(/\/alphas\/([^/]+)\/correlations\/([^/?#]+)/);
+        if (!corrMatch || data == null) return;
+
+        window.postMessage({
+            type: 'WQP_PRODMEMO_PLATFORM_CORR',
+            alphaId: corrMatch[1],
+            corrType: corrMatch[2],
+            data,
+        }, '*');
+        if (String(corrMatch[2]).toLowerCase().includes('prod')) ensureReference(corrMatch[1]);
+    }
+
     window.fetch = async function (...args) {
         const response = await nativeFetch(...args);
         try {
             const requestUrl = response.url || (typeof args[0] === 'string' ? args[0] : args[0]?.url || '');
-            const corrMatch = requestUrl.match(/\/alphas\/([^/]+)\/correlations\/([^/?#]+)/);
-            if (corrMatch && response.ok && response.status !== 204) {
+            if (/\/alphas\/[^/]+\/correlations\/[^/?#]+/.test(requestUrl)) {
+                if (!response.ok || response.status === 204) return response;
                 response.clone().json().then((data) => {
-                    window.postMessage({
-                        type: 'WQP_PRODMEMO_PLATFORM_CORR',
-                        alphaId: corrMatch[1],
-                        corrType: corrMatch[2],
-                        data,
-                    }, '*');
-                    if (String(corrMatch[2]).toLowerCase().includes('prod')) ensureReference(corrMatch[1]);
+                    capturePlatformCorrelation(requestUrl, data);
                 }).catch(() => {});
             }
             const recordsetsMatch = requestUrl.match(/\/alphas\/([^/]+)\/recordsets(?:[?#]|$)/);
@@ -797,4 +809,36 @@
         }
         return response;
     };
+
+    if (typeof XMLHttpRequest !== 'undefined') {
+        const originalXhrOpen = XMLHttpRequest.prototype.open;
+        const originalXhrSend = XMLHttpRequest.prototype.send;
+
+        XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+            try {
+                this.__wqpCorrelationRequestUrl = String(url || '');
+            } catch (_) {
+                this.__wqpCorrelationRequestUrl = '';
+            }
+            return originalXhrOpen.call(this, method, url, ...rest);
+        };
+
+        XMLHttpRequest.prototype.send = function (...args) {
+            const requestUrl = this.__wqpCorrelationRequestUrl || '';
+            if (/\/alphas\/[^/]+\/correlations\/[^/?#]+/.test(requestUrl)) {
+                this.addEventListener('load', () => {
+                    if (this.status < 200 || this.status >= 300 || this.status === 204) return;
+                    try {
+                        let data = this.response;
+                        if (data == null || typeof data === 'string') {
+                            const text = typeof data === 'string' ? data : this.responseText;
+                            data = text ? JSON.parse(text) : null;
+                        }
+                        capturePlatformCorrelation(requestUrl, data);
+                    } catch (_) {}
+                });
+            }
+            return originalXhrSend.apply(this, args);
+        };
+    }
 })();
