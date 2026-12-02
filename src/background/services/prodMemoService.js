@@ -326,6 +326,7 @@ async function patchAlphaCorrelationAttributes(alphaId, corrType, value) {
         const responseText = await response.text().catch(() => '');
         throw new Error(`更新 Alpha 属性失败：HTTP ${response.status}${responseText ? ` - ${responseText}` : ''}`);
     }
+    console.info(`[WQP ProdMemo] Updated alpha ${normalizedId} correlation attributes:`, attributes);
     return attributes;
 }
 

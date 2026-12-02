@@ -38,7 +38,6 @@
                 "src/vendor/js/chart.js",
                 "src/content/shared/utils.js",
                 "src/content/shared/uiCard.js",
-                "src/content/platform/common/noMoreDifficulties.js",
                 "src/content/shared/requestMonitorUI.js"
             ],
             "css": [

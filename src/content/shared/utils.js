@@ -265,17 +265,38 @@ let WQP_SubmittedAlphasCache = {
 // 增量更新和本地缓存已提交 Alpha 的函数
 async function fetchSubmittedAlphas(buttonId, forceRefresh = false) { // Add forceRefresh parameter
     const CACHE_DURATION = 1 * 60 * 60 * 1000; // 缓存有效期1小时
+    const hasChromeLocalStorage = (
+        typeof chrome !== 'undefined'
+        && chrome?.storage?.local
+    );
 
     // 从本地存储获取缓存
-    const storedCache = await new Promise(resolve => {
-        chrome.storage.local.get('WQP_SubmittedAlphasCache', (result) => {
-            resolve(result.WQP_SubmittedAlphasCache);
+    let storedCache = null;
+    if (hasChromeLocalStorage) {
+        storedCache = await new Promise(resolve => {
+            try {
+                chrome.storage.local.get('WQP_SubmittedAlphasCache', (result) => {
+                    if (chrome.runtime?.lastError) {
+                        resolve(null);
+                        return;
+                    }
+                    resolve(result?.WQP_SubmittedAlphasCache);
+                });
+            } catch (_) {
+                resolve(null);
+            }
         });
-    });
+    }
 
     if (forceRefresh) {
         console.log('Force refreshing: Clearing WQP_SubmittedAlphasCache from storage.');
-        await chrome.storage.local.remove('WQP_SubmittedAlphasCache');
+        if (hasChromeLocalStorage) {
+            try {
+                await new Promise(resolve => chrome.storage.local.remove('WQP_SubmittedAlphasCache', resolve));
+            } catch (_) {
+                // Continue fetching even if the cache cleanup fails.
+            }
+        }
         WQP_SubmittedAlphasCache = { data: [], lastUpdated: 0 }; // Reset in-memory cache
     } else if (storedCache && (Date.now() - storedCache.lastUpdated < CACHE_DURATION)) {
         WQP_SubmittedAlphasCache = storedCache;
@@ -353,7 +374,13 @@ async function fetchSubmittedAlphas(buttonId, forceRefresh = false) { // Add for
         data: filteredAlphas,
         lastUpdated: Date.now()
     };
-    chrome.storage.local.set({ WQP_SubmittedAlphasCache: WQP_SubmittedAlphasCache });
+    if (typeof chrome !== 'undefined' && chrome?.storage?.local) {
+        try {
+            chrome.storage.local.set({ WQP_SubmittedAlphasCache: WQP_SubmittedAlphasCache });
+        } catch (_) {
+            // Keep the in-memory cache and return results even if persistence fails.
+        }
+    }
     console.log('已提交的Alpha列表更新完成，总数:', filteredAlphas.length, '(REGULAR:', filteredRegularAlphas.length, ', 其他:', otherAlphas.length, ')');
     // setButtonState(buttonId, `加载完成 (${filteredAlphas.length}个)`, 'enable'); // Commented out
     return filteredAlphas;
@@ -378,6 +405,7 @@ async function getSubmittedFields(forceRefresh = false) {
             console.error('获取已提交 Alpha 列表失败:', error);
             submittedFieldsCache.data = []; // Clear cache on error
             submittedFieldsCache.lastUpdated = 0;
+            submittedFieldsPromise = null;
             reject(error);
         }
     });
