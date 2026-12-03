@@ -263,6 +263,7 @@ function normalizeAlpha(alpha, submitted = true, accountWqId = '') {
     const normalized = {
         id: normalizeAlphaId(alpha.id),
         name: alpha.name ?? null,
+        color: alpha.color ?? null,
         type: alpha.type ?? null,
         status: alpha.status ?? null,
         stage: alpha.stage ?? null,
@@ -554,6 +555,8 @@ export async function saveSubmittedAlphaBatch(alphas, submitted = true, options 
         ...record,
         submitted: existing.get(record.id)?.submitted || record.submitted,
         noLongerSubmitted: false,
+        name: record.name ?? existing.get(record.id)?.name ?? null,
+        color: record.color ?? existing.get(record.id)?.color ?? null,
     }));
     const result = await putRecords(PROD_MEMO_STORES.alphas, records);
     if (records.length && options.bump !== false) await bumpRevision('alphas');
@@ -611,10 +614,17 @@ export async function savePlatformCorrelation(alphaId, corrType, data) {
     const stat = normalizePlatformStat({ result: data, timestamp: Date.now() });
     if (!stat) throw new Error('平台 Corr 响应中没有有效的最大值。');
     const record = await savePlatformRecord(alphaId, corrType, stat);
-    patchAlphaCorrelationAttributes(alphaId, corrType, stat.max).catch((error) => {
+    try {
+        const alphaAttributes = await patchAlphaCorrelationAttributes(alphaId, corrType, stat.max);
+        const normalizedId = normalizeAlphaId(alphaId);
+        const alpha = await getRecord(PROD_MEMO_STORES.alphas, normalizedId) || { id: normalizedId };
+        await putRecord(PROD_MEMO_STORES.alphas, { ...alpha, ...alphaAttributes });
+        await bumpRevision('alpha-attributes');
+        return { ...record, alphaAttributes };
+    } catch (error) {
         console.warn('[WQP ProdMemo] Failed to patch alpha correlation attributes:', error);
-    });
-    return record;
+        return { ...record, alphaAttributeError: error.message || String(error) };
+    }
 }
 
 export async function calculateLocalCorrs(alphaId) {

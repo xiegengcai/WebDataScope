@@ -32,6 +32,7 @@ function compactAlphaRecord(alpha) {
     return {
         id: alpha.id,
         name: alpha.name ?? null,
+        color: alpha.color ?? null,
         type: alpha.type ?? null,
         status: alpha.status ?? null,
         stage: alpha.stage ?? null,

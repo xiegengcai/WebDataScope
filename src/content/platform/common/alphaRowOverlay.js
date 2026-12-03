@@ -47,6 +47,30 @@
         el.title = `Operator Count: ${val}`;
     }
 
+    const alphaAttributesById = new Map();
+    const alphaAttributeColors = {
+        NONE: 'transparent',
+        RED: 'rgb(224, 81, 83)',
+        YELLO: 'rgb(252, 247, 95)',
+        YELLOW: 'rgb(252, 247, 95)',
+        GREEN: 'rgb(143, 190, 86)',
+        BLUE: 'rgb(106, 159, 213)',
+        PURPLE: 'rgb(183, 122, 200)',
+    };
+
+    function renderAlphaAttributes(row, alphaId) {
+        const attributes = alphaAttributesById.get(alphaId);
+        if (!attributes || row.dataset.wqpRowId !== alphaId) return;
+        const name = row.querySelector('.alphas-list-table__cell-content--name > div');
+        if (name) name.textContent = attributes.name;
+
+        const color = attributes.color;
+        const swatch = row.querySelector(':scope > div');
+        if (swatch && Object.hasOwn(alphaAttributeColors, color)) {
+            swatch.style.background = alphaAttributeColors[color];
+        }
+    }
+
     function renderBookSize(cell, checks) {
         const wqppys = checks.WQPPYS || '-';
         const raw = checks.prodCorrelation;
@@ -99,18 +123,23 @@
         // 关键修复：用 wqpRowId 把 badge 绑定到具体 alphaId。
         // 已为该 alphaId 渲染过 → 跳过；React 回收行若换了 alphaId，wqpRowId 不匹配会落空并强制重绘，
         // 从根本上消除「同一 DOM 行节点复用但 badge 不更新」的错乱。
-        if (row.dataset.wqpRowDone && row.dataset.wqpRowId === alphaId) return;
+        if (row.dataset.wqpRowDone && row.dataset.wqpRowId === alphaId) {
+            renderAlphaAttributes(row, alphaId);
+            return;
+        }
 
         const checks = window.__wqp_alpha_checks?.get(alphaId);
         if (checks === undefined) {
             // 数据未到位：清掉可能残留的旧 badge（上一页），挂“待处理”等待补渲染
             clearRowBadges(row);
             row.dataset.wqpRowId = alphaId;
+            renderAlphaAttributes(row, alphaId);
             return;
         }
 
         row.dataset.wqpRowDone = '1';
         row.dataset.wqpRowId = alphaId;
+        renderAlphaAttributes(row, alphaId);
 
         const codeBtn = row.querySelector('.alphas-list-table__clickable-icon.code-btn');
         if (codeBtn) { snapshotOrig(codeBtn); renderCheckBadge(codeBtn, checks); }
@@ -128,7 +157,7 @@
     }
 
     function scanAll() {
-        document.querySelectorAll('.rt-tr-group:not([data-wqp-row-done])').forEach(processRow);
+        document.querySelectorAll('.rt-tr-group').forEach(processRow);
     }
 
     const ALPHA_LIST_PATH = /^\/alphas\/(?:submitted|unsubmitted)\/?$/;
@@ -246,6 +275,21 @@
     function onStorageUpdated(e) {
         if (e.key === 'WQP_ProdMemoCache') refreshBookSize();
     }
+
+    window.addEventListener('message', (event) => {
+        if (event.source !== window || event.data?.type !== 'WQP_PRODMEMO_ALPHA_ATTRIBUTES_UPDATED') return;
+        if (!isAlphaListPage()) return;
+        const alphaId = String(event.data.alphaId || '').trim();
+        const attributes = event.data.attributes;
+        if (!alphaId || !attributes || typeof attributes.name !== 'string') return;
+        alphaAttributesById.set(alphaId, {
+            name: attributes.name,
+            color: String(attributes.color || 'NONE').toUpperCase(),
+        });
+        document.querySelectorAll('[data-wqp-row-id]').forEach((row) => {
+            if (row.dataset.wqpRowId === alphaId) renderAlphaAttributes(row, alphaId);
+        });
+    });
 
     function syncRoute() {
         if (isAlphaListPage()) start();

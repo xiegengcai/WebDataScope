@@ -25,6 +25,7 @@
     let calculationStatusMode = '';
     let extensionContextInvalidated = false;
     const currentDataRequests = new Map();
+    const alphaAttributesById = new Map();
 
     function log(...args) {
         console.log('[WQP ProdMemo]', ...args);
@@ -99,7 +100,7 @@
     }
 
     function getDisplayedAlphaId() {
-        return getCurrentAlphaIdFromPanel() ?? getCurrentAlphaIdFromUrl();
+        return getCurrentAlphaIdFromPanel() || getCurrentAlphaIdFromUrl();
     }
 
     function isAlphaListPage() {
@@ -123,6 +124,51 @@
             clearTimeout(renderTimer);
             renderTimer = null;
             removeCard();
+        }
+        renderPlatformAlphaAttributes();
+    }
+
+    function renderPlatformAlphaAttributes(
+        attributes = alphaAttributesById.get(currentAlphaId) || currentDetail?.alpha,
+        alphaId = currentAlphaId,
+    ) {
+        const targetAlphaId = normalizeAlphaId(alphaId);
+        const displayedAlphaId = getDisplayedAlphaId();
+        const listPanelAlphaId = isAlphaListPage() ? getCurrentAlphaIdFromPanel() : '';
+        if (
+            !targetAlphaId
+            || (isAlphaListPage() && listPanelAlphaId !== targetAlphaId)
+            || (displayedAlphaId && displayedAlphaId !== targetAlphaId)
+            || (!displayedAlphaId && currentAlphaId && currentAlphaId !== targetAlphaId)
+            || !attributes
+        ) return;
+        const header = document.querySelector('.alpha__header-title');
+        if (header && attributes.name && header.textContent !== attributes.name) {
+            header.textContent = attributes.name;
+        }
+        const nameInput = document.querySelector('input[name="name"]');
+        if (nameInput && attributes.name && nameInput.value !== attributes.name) {
+            nameInput.value = attributes.name;
+            nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        const color = String(attributes.color || 'NONE').toUpperCase();
+        if (!['NONE', 'GREEN', 'BLUE', 'YELLOW', 'RED'].includes(color)) return;
+        let colorItems = Array.from(document.querySelectorAll('.color-properties__item'));
+        let selected = colorItems.find((item) => item.classList.contains(`color-properties__item--${color}`));
+        if (!selected) return;
+        if (!selected.classList.contains('color-properties__item--active')) selected.click();
+
+        colorItems = Array.from(document.querySelectorAll('.color-properties__item'));
+        selected = colorItems.find((item) => item.classList.contains(`color-properties__item--${color}`));
+        if (!selected) return;
+        colorItems.forEach((item) => {
+            if (item !== selected && item.classList.contains('color-properties__item--active')) {
+                item.classList.remove('color-properties__item--active');
+            }
+        });
+        if (!selected.classList.contains('color-properties__item--active')) {
+            selected.classList.add('color-properties__item--active');
         }
     }
 
@@ -282,6 +328,7 @@
                 return;
             }
             currentDetail = detail || {};
+            renderPlatformAlphaAttributes();
             mountCard(normalizedId, nextAnchor, currentDetail);
         } catch (error) {
             if (!isCurrentRender(normalizedId, generation)) return;
@@ -486,9 +533,30 @@
                 alphaId: event.data.alphaId,
                 corrType: event.data.corrType,
                 data: event.data.data,
-            }).then(() => {
+            }).then((result) => {
                 syncCacheToPage();
-                if (currentAlphaId === event.data.alphaId) scheduleRender(currentAlphaId);
+                if (result?.alphaAttributes) {
+                    const alphaId = normalizeAlphaId(event.data.alphaId);
+                    const attributes = {
+                        name: result.alphaAttributes.name,
+                        color: String(result.alphaAttributes.color || 'NONE').toUpperCase(),
+                    };
+                    alphaAttributesById.set(alphaId, attributes);
+                    if (currentAlphaId === event.data.alphaId) {
+                        currentDetail = { ...currentDetail, alpha: { ...currentDetail?.alpha, ...attributes } };
+                    }
+                    if (isAlphaListPage()) {
+                        window.postMessage({
+                            type: 'WQP_PRODMEMO_ALPHA_ATTRIBUTES_UPDATED',
+                            alphaId,
+                            attributes,
+                        }, '*');
+                    }
+                    renderPlatformAlphaAttributes(attributes, alphaId);
+                    if (currentAlphaId === alphaId) scheduleRender(currentAlphaId);
+                } else if (result?.alphaAttributeError) {
+                    log(`Alpha ${event.data.alphaId} 属性更新失败`, result.alphaAttributeError);
+                }
             }).catch((error) => log('platform Corr save failed', error));
             return;
         }
