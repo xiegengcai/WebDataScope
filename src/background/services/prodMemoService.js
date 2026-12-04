@@ -86,8 +86,10 @@ export function buildAlphaCorrelationAttributes(corrType, value) {
     let color = 'GREEN';
     if (normalizedType === 'pool') {
         color = numericValue > 0.5 ? 'RED' : 'GREEN';
-    } else if (numericValue < 0.5) {
+    } else if (numericValue < 0.3) {
         color = 'GREEN';
+    } else if (numericValue < 0.5) {
+        color = 'PURPLE';
     } else if (numericValue < 0.6) {
         color = 'BLUE';
     } else if (numericValue < 0.7) {
