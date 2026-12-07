@@ -2,7 +2,7 @@
     'use strict';
 
     function isRegular(checks) {
-        return checks?.type === 'REGULAR';
+        return checks?.type === 'REGULAR' || checks?.type === 'RA_CHILD';
     }
 
     function prodCorrColor(val) {
