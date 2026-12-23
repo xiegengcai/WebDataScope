@@ -67,6 +67,16 @@ function normalizeAlphaId(value) {
     return String(value || '').trim();
 }
 
+// WQB alpha detail exposes `parent` as a plain id on RA_CHILD alphas, but some
+// endpoints wrap it in an object ({ id, ... }). Normalise both shapes.
+function normalizeParentAlphaId(value) {
+    if (value == null) return '';
+    if (typeof value === 'string' || typeof value === 'number') return normalizeAlphaId(value);
+    if (Array.isArray(value)) return normalizeParentAlphaId(value[0]);
+    if (typeof value === 'object') return normalizeAlphaId(value.id ?? value.alphaId ?? value.value ?? '');
+    return '';
+}
+
 export function normalizeCorrelationType(value) {
     const text = String(value || 'prod').trim().toLowerCase();
     if (text.includes('self')) return 'self';
@@ -267,6 +277,7 @@ function normalizeAlpha(alpha, submitted = true, accountWqId = '') {
         name: alpha.name ?? null,
         color: alpha.color ?? null,
         type: alpha.type ?? null,
+        parent: normalizeParentAlphaId(alpha.parent) || null,
         status: alpha.status ?? null,
         stage: alpha.stage ?? null,
         dateSubmitted: alpha.dateSubmitted ?? null,
@@ -308,6 +319,32 @@ async function savePlatformRecord(alphaId, corrType, stat, options = {}) {
     await putRecord(PROD_MEMO_STORES.platformCorrs, record);
     if (options.bump !== false) await bumpRevision('platform-corr');
     return record;
+}
+
+// An RA_CHILD alpha cannot be renamed / coloured on the platform: the
+// attributes belong to its RA_PARENT. Resolve the id that the PATCH must hit.
+// `parent` comes from the alpha detail stored in PROD_MEMO_STORES.alphas.
+async function resolveAttributeTargetId(alphaId) {
+    const normalizedId = normalizeAlphaId(alphaId);
+    let alpha = await getRecord(PROD_MEMO_STORES.alphas, normalizedId);
+    if (!alpha) {
+        // Correlation responses can arrive before the alpha detail is synced.
+        // Fall back to a single detail lookup so the redirect still applies.
+        const detail = await fetch(`https://api.worldquantbrain.com/alphas/${encodeURIComponent(normalizedId)}`, {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { Accept: 'application/json;version=4.0' },
+        }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+        if (detail) {
+            alpha = normalizeAlpha(detail, false);
+            if (alpha) await putRecord(PROD_MEMO_STORES.alphas, alpha);
+        }
+    }
+    if (alpha && String(alpha.type || '').toUpperCase() === 'RA_CHILD') {
+        const parentId = normalizeParentAlphaId(alpha.parent);
+        if (parentId && parentId !== normalizedId) return { alpha, targetId: parentId };
+    }
+    return { alpha, targetId: normalizedId };
 }
 
 async function patchAlphaCorrelationAttributes(alphaId, corrType, value) {
@@ -559,6 +596,7 @@ export async function saveSubmittedAlphaBatch(alphas, submitted = true, options 
         noLongerSubmitted: false,
         name: record.name ?? existing.get(record.id)?.name ?? null,
         color: record.color ?? existing.get(record.id)?.color ?? null,
+        parent: record.parent ?? existing.get(record.id)?.parent ?? null,
     }));
     const result = await putRecords(PROD_MEMO_STORES.alphas, records);
     if (records.length && options.bump !== false) await bumpRevision('alphas');
@@ -617,12 +655,17 @@ export async function savePlatformCorrelation(alphaId, corrType, data) {
     if (!stat) throw new Error('平台 Corr 响应中没有有效的最大值。');
     const record = await savePlatformRecord(alphaId, corrType, stat);
     try {
-        const alphaAttributes = await patchAlphaCorrelationAttributes(alphaId, corrType, stat.max);
         const normalizedId = normalizeAlphaId(alphaId);
-        const alpha = await getRecord(PROD_MEMO_STORES.alphas, normalizedId) || { id: normalizedId };
-        await putRecord(PROD_MEMO_STORES.alphas, { ...alpha, ...alphaAttributes });
+        const { alpha: sourceAlpha, targetId } = await resolveAttributeTargetId(alphaId);
+        const alphaAttributes = await patchAlphaCorrelationAttributes(targetId, corrType, stat.max);
+        // Cache the attributes on the alpha that was actually patched (the
+        // RA_PARENT for RA_CHILD), not on the child whose Corr was measured.
+        const target = targetId === normalizedId
+            ? (sourceAlpha || { id: targetId })
+            : (await getRecord(PROD_MEMO_STORES.alphas, targetId) || { id: targetId });
+        await putRecord(PROD_MEMO_STORES.alphas, { ...target, ...alphaAttributes });
         await bumpRevision('alpha-attributes');
-        return { ...record, alphaAttributes };
+        return { ...record, alphaAttributes, alphaAttributeTargetId: targetId };
     } catch (error) {
         console.warn('[WQP ProdMemo] Failed to patch alpha correlation attributes:', error);
         return { ...record, alphaAttributeError: error.message || String(error) };
